@@ -712,10 +712,16 @@ socket.on('users_update', (data) => {
                 actionsHtml = `<span style="font-size: 0.85rem; color: var(--success-color);">(Active)</span>`;
             }
 
+            const userVendorBadge = user.vendor ? ` <span style="font-size:0.75rem; padding:1px 6px; background:rgba(99,102,241,0.15); color:#818cf8; border-radius:6px;">${user.vendor}</span>` : '';
             li.innerHTML = `
                 <div>
-                    <strong>${roleIcon} ${roleLabel}</strong>
+                    <strong>${roleIcon} ${roleLabel}</strong>${userVendorBadge}
                     <div style="font-size: 0.85rem; color: var(--text-secondary); margin-top: 4px;">IP: ${user.ip}</div>
+                    <div style="font-size: 0.82rem; color: var(--text-secondary); margin-top: 2px;">
+                        MAC: <code style="font-size:0.8rem;">${user.mac || '—'}</code>
+                        &nbsp;·&nbsp; Host: ${user.hostname || '—'}
+                        &nbsp;·&nbsp; OS: ${user.osGuess || (user.userAgent || '').split('|')[2] || '—'}
+                    </div>
                 </div>
                 ${actionsHtml}
             `;
@@ -731,16 +737,24 @@ socket.on('users_update', (data) => {
             devLi.style.justifyContent = 'space-between';
 
             const uaParts = (user.userAgent || 'unknown|unknown|unknown').split('|');
-            const [devType, browser, os] = uaParts;
+            const [devType, browser, uaOs] = uaParts;
 
             const connectedSince = new Date(user.connectedAt).toLocaleTimeString();
 
+            const displayOs = user.osGuess || uaOs || 'Unknown OS';
+            const displayType = user.deviceCategory || devType || 'Unknown';
+            const displayMac = user.mac || '—';
+            const displayHost = user.hostname || '—';
+            const displayVendor = user.vendor ? ` <span style="font-size:0.75rem; padding:2px 6px; background:rgba(99,102,241,0.15); color:#818cf8; border-radius:8px;">${user.vendor}</span>` : '';
+
             devLi.innerHTML = `
-                <div>
+                <div style="flex: 1;">
                     <strong>${roleIcon} ${roleLabel}</strong>
                     <div style="display: grid; grid-template-columns: auto auto; gap: 4px 16px; font-size: 0.85rem; color: var(--text-secondary); margin-top: 8px;">
-                        <span><strong style="color: var(--text-primary);">Type:</strong> ${devType}</span>
-                        <span><strong style="color: var(--text-primary);">OS:</strong> ${os}</span>
+                        <span><strong style="color: var(--text-primary);">MAC:</strong> <code style="font-size:0.82rem;">${displayMac}</code>${displayVendor}</span>
+                        <span><strong style="color: var(--text-primary);">Hostname:</strong> ${displayHost}</span>
+                        <span><strong style="color: var(--text-primary);">OS:</strong> ${displayOs}</span>
+                        <span><strong style="color: var(--text-primary);">Type:</strong> ${displayType}</span>
                         <span><strong style="color: var(--text-primary);">Browser:</strong> ${browser}</span>
                         <span><strong style="color: var(--text-primary);">Connected:</strong> ${connectedSince}</span>
                     </div>
@@ -792,10 +806,17 @@ socket.on('users_update', (data) => {
             li.style.justifyContent = 'space-between';
             li.style.alignItems = 'center';
 
+            const reqVendorBadge = req.vendor ? ` <span style="font-size:0.75rem; padding:1px 6px; background:rgba(99,102,241,0.15); color:#818cf8; border-radius:6px;">${req.vendor}</span>` : '';
             li.innerHTML = `
                 <div>
-                    <strong>📱 Phone Requesting Access</strong>
+                    <strong>📱 Phone Requesting Access</strong>${reqVendorBadge}
                     <div style="font-size: 0.85rem; color: var(--text-secondary); margin-top: 4px;">IP: ${req.ip}</div>
+                    <div style="font-size: 0.82rem; color: var(--text-secondary); margin-top: 2px; display: flex; flex-wrap: wrap; gap: 4px 12px;">
+                        <span>MAC: <code style="font-size:0.8rem;">${req.mac || '—'}</code></span>
+                        <span>Host: ${req.hostname || '—'}</span>
+                        <span>OS: ${req.osGuess || (req.userAgent || '').split('|')[2] || '—'}</span>
+                        <span>Type: ${req.deviceCategory || (req.userAgent || '').split('|')[0] || '—'}</span>
+                    </div>
                 </div>
                 <div style="display: flex; gap: 0.5rem;">
                     <button class="approve-btn" data-id="${req.id}" style="padding: 0.4rem 0.8rem; font-size: 0.8rem; background: var(--success-color); color: white; border: none; border-radius: 4px; cursor: pointer;">Allow</button>

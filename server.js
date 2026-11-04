@@ -9,6 +9,7 @@ const crypto = require('crypto');
 const qrcode = require('qrcode');
 const UAParser = require('ua-parser-js');
 const sessionManager = require('./sessionManager');
+const { scanDevice, invalidateCache } = require('./deviceScanner');
 
 const uploadsDir = path.join(__dirname, 'uploads');
 if (fs.existsSync(uploadsDir)) {
@@ -308,8 +309,14 @@ io.on('connection', (socket) => {
     
     const deviceType = parsedUa.device.type || (parsedUa.os.name === 'iOS' || parsedUa.os.name === 'Android' ? 'mobile' : 'desktop');
     const browser = parsedUa.browser.name || 'Unknown Browser';
-    const os = parsedUa.os.name || 'Unknown OS';
+    const os = parsedUa.os.name ? `${parsedUa.os.name}${parsedUa.os.version ? ' ' + parsedUa.os.version : ''}` : 'Unknown OS';
     const deviceInfoStr = `${deviceType}|${browser}|${os}`;
+
+    const initialNetworkInfo = {
+        vendor: parsedUa.device.vendor || null,
+        deviceCategory: deviceType,
+        osGuess: os
+    };
 
     console.log('A user connected:', socket.id, 'Role:', socket.role, 'IP:', ip, 'Device:', deviceInfoStr);
 
@@ -331,10 +338,10 @@ io.on('connection', (socket) => {
     }
 
     if (socket.role === 'phone' && !isApproved) {
-        sessionManager.addPendingRequest(socket.id, ip, deviceInfoStr);
+        sessionManager.addPendingRequest(socket.id, ip, deviceInfoStr, initialNetworkInfo);
         broadcastUsersUpdate();
     } else {
-        sessionManager.registerSocket(socket.id, socket.role, ip, deviceInfoStr);
+        sessionManager.registerSocket(socket.id, socket.role, ip, deviceInfoStr, initialNetworkInfo);
         broadcastUsersUpdate();
         
         if (socket.role === 'phone') {
@@ -342,6 +349,14 @@ io.on('connection', (socket) => {
             socket.emit('history', messageHistory);
         }
     }
+
+    scanDevice(ip).then(networkInfo => {
+        sessionManager.updateNetworkInfo(socket.id, networkInfo);
+        console.log(`[SCAN] ${ip} → MAC: ${networkInfo.mac || 'N/A'}, Host: ${networkInfo.hostname || 'N/A'}, OS: ${networkInfo.osGuess || 'N/A'}`);
+        broadcastUsersUpdate();
+    }).catch(err => {
+        console.warn(`[SCAN] Failed for ${ip}:`, err.message);
+    });
     
     if (socket.role === 'desktop') {
         socket.emit('history', messageHistory);
@@ -488,6 +503,7 @@ io.on('connection', (socket) => {
 
     socket.on('disconnect', () => {
         console.log('User disconnected:', socket.id);
+        invalidateCache(ip);
         sessionManager.unregisterSocket(socket.id);
         broadcastUsersUpdate();
         

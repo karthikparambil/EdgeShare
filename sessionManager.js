@@ -56,7 +56,7 @@ class SessionManager {
         return Array.from(this.blockedIps);
     }
 
-    registerSocket(socketId, role, ip, userAgent = '') {
+    registerSocket(socketId, role, ip, userAgent = '', networkInfo = {}) {
         if (role === 'desktop') {
             this.desktopSocketId = socketId;
         } else if (role === 'phone') {
@@ -73,16 +73,45 @@ class SessionManager {
                 role,
                 ip,
                 userAgent,
+                mac: networkInfo.mac || null,
+                hostname: networkInfo.hostname || null,
+                osGuess: networkInfo.osGuess || null,
+                vendor: networkInfo.vendor || null,
+                deviceCategory: networkInfo.deviceCategory || null,
                 connectedAt: Date.now()
             };
         }
     }
 
-    addPendingRequest(socketId, ip, userAgent = '') {
+    updateNetworkInfo(socketId, networkInfo = {}) {
+        const user = this.connectedUsers[socketId];
+        if (user) {
+            user.mac = networkInfo.mac || user.mac;
+            user.hostname = networkInfo.hostname || user.hostname;
+            user.osGuess = networkInfo.osGuess || user.osGuess;
+            user.vendor = networkInfo.vendor || user.vendor;
+            user.deviceCategory = networkInfo.deviceCategory || user.deviceCategory;
+        }
+        const pending = this.pendingRequests.get(socketId);
+        if (pending) {
+            pending.mac = networkInfo.mac || pending.mac;
+            pending.hostname = networkInfo.hostname || pending.hostname;
+            pending.osGuess = networkInfo.osGuess || pending.osGuess;
+            pending.vendor = networkInfo.vendor || pending.vendor;
+            pending.deviceCategory = networkInfo.deviceCategory || pending.deviceCategory;
+        }
+    }
+
+    addPendingRequest(socketId, ip, userAgent = '', networkInfo = {}) {
         this.pendingRequests.set(socketId, {
             id: socketId,
             ip,
             userAgent,
+            mac: networkInfo.mac || null,
+            hostname: networkInfo.hostname || null,
+            osGuess: networkInfo.osGuess || null,
+            vendor: networkInfo.vendor || null,
+            deviceCategory: networkInfo.deviceCategory || null,
             timestamp: Date.now()
         });
     }
@@ -99,6 +128,11 @@ class SessionManager {
                 role: 'phone',
                 ip: req.ip,
                 userAgent: req.userAgent,
+                mac: req.mac || null,
+                hostname: req.hostname || null,
+                osGuess: req.osGuess || null,
+                vendor: req.vendor || null,
+                deviceCategory: req.deviceCategory || null,
                 connectedAt: Date.now()
             };
             return true;
