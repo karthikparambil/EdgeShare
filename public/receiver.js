@@ -10,24 +10,6 @@ let e2eeRoomKey = null;
 let pendingHistory = null;
 let pendingMessages = [];
 
-function updateE2EEBadge() {
-    const badge = document.getElementById('e2eeBadge');
-    if (!badge || typeof EdgeShareE2EE === 'undefined') return;
-    if (e2eeRoomKey) {
-        const fp = EdgeShareE2EE.getFingerprint(e2eeRoomKey);
-        badge.textContent = `🔒 E2EE (${fp})`;
-        badge.title = `End-to-End Encrypted (X25519 + ChaCha20-Poly1305)\nSafety Code: ${fp}`;
-        badge.style.background = 'rgba(16, 185, 129, 0.12)';
-        badge.style.color = '#10b981';
-        badge.style.borderColor = 'rgba(16, 185, 129, 0.3)';
-    } else {
-        badge.textContent = '🔒 Exchanging keys...';
-        badge.style.background = 'rgba(245, 158, 11, 0.12)';
-        badge.style.color = '#f59e0b';
-        badge.style.borderColor = 'rgba(245, 158, 11, 0.3)';
-    }
-}
-
 function initPhoneE2EE(activeToken) {
     if (!activeToken || typeof EdgeShareE2EE === 'undefined') return;
     const storageKey = `edgeshare_e2ee_phone_${activeToken}`;
@@ -42,7 +24,6 @@ function initPhoneE2EE(activeToken) {
             if (parsed.roomKey) {
                 e2eeRoomKey = EdgeShareE2EE.fromBase64(parsed.roomKey);
             }
-            updateE2EEBadge();
             return;
         }
     } catch (e) {
@@ -57,7 +38,6 @@ function initPhoneE2EE(activeToken) {
     } catch (e) {
         console.warn('Could not persist phone E2EE keypair:', e);
     }
-    updateE2EEBadge();
 }
 
 function clearPhoneE2EE(activeToken) {
@@ -68,7 +48,6 @@ function clearPhoneE2EE(activeToken) {
     if (activeToken) {
         try { sessionStorage.removeItem(`edgeshare_e2ee_phone_${activeToken}`); } catch (e) {}
     }
-    updateE2EEBadge();
 }
 
 async function fetchAndDecryptFileUrl(url, mimeType) {
@@ -136,7 +115,6 @@ socket.on('e2ee_key_exchange', (data) => {
                 }));
             } catch (e) {}
         }
-        updateE2EEBadge();
 
         if (pendingHistory !== null) {
             const hist = pendingHistory;

@@ -7,17 +7,6 @@ let appToken = '';
 let e2eeKeyPair = null;
 let e2eeRoomKey = null;
 
-function updateE2EEBadge() {
-    const badge = document.getElementById('e2eeBadge');
-    if (!badge || !e2eeRoomKey || typeof EdgeShareE2EE === 'undefined') return;
-    const fp = EdgeShareE2EE.getFingerprint(e2eeRoomKey);
-    badge.textContent = `🔒 E2EE Active (${fp})`;
-    badge.title = `End-to-End Encrypted (X25519 + ChaCha20-Poly1305)\nSafety Code: ${fp}`;
-    badge.style.background = 'rgba(16, 185, 129, 0.12)';
-    badge.style.color = '#10b981';
-    badge.style.borderColor = 'rgba(16, 185, 129, 0.3)';
-}
-
 function initDesktopE2EE(token) {
     if (!token || typeof EdgeShareE2EE === 'undefined') return;
     const storageKey = `edgeshare_e2ee_desktop_${token}`;
@@ -30,7 +19,6 @@ function initDesktopE2EE(token) {
                 publicKey: EdgeShareE2EE.fromBase64(parsed.publicKey)
             };
             e2eeRoomKey = EdgeShareE2EE.fromBase64(parsed.roomKey);
-            updateE2EEBadge();
             return;
         }
     } catch (e) {
@@ -48,7 +36,6 @@ function initDesktopE2EE(token) {
     } catch (e) {
         console.warn('Could not persist E2EE keys to sessionStorage:', e);
     }
-    updateE2EEBadge();
 }
 
 async function fetchAndDecryptFileUrl(url, mimeType) {
