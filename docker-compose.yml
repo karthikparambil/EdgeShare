@@ -9,3 +9,4 @@ services:
       - DOCKER=true
     volumes:
       - ./uploads:/usr/src/app/uploads
+      - ./certs:/usr/src/app/certs

@@ -57,37 +57,90 @@ function ensureTlsCredentials(localIp) {
         return null;
     }
     const certsDir = path.join(__dirname, 'certs');
+    const caKeyPath = path.join(certsDir, 'ca-key.pem');
+    const caCertPath = path.join(certsDir, 'ca.crt');
     const keyPath = process.env.TLS_KEY_PATH || path.join(certsDir, 'key.pem');
     const certPath = process.env.TLS_CERT_PATH || path.join(certsDir, 'cert.pem');
     const ipMarkerPath = path.join(certsDir, '.san-ip');
 
     try {
-        const prevIp = fs.existsSync(ipMarkerPath) ? fs.readFileSync(ipMarkerPath, 'utf8').trim() : null;
-        const needGenerate = !fs.existsSync(keyPath) || !fs.existsSync(certPath) || (localIp && prevIp !== localIp);
-
-        if (needGenerate && !process.env.TLS_KEY_PATH && !process.env.TLS_CERT_PATH) {
+        if (!process.env.TLS_KEY_PATH && !process.env.TLS_CERT_PATH) {
             if (!fs.existsSync(certsDir)) {
                 fs.mkdirSync(certsDir, { recursive: true });
             }
-            const sanList = ['DNS:localhost', 'IP:127.0.0.1'];
-            if (localIp && localIp !== '127.0.0.1') {
-                sanList.push(`IP:${localIp}`);
+
+            // 1. Generate persistent EdgeShare Root CA once
+            if (!fs.existsSync(caKeyPath) || !fs.existsSync(caCertPath)) {
+                const caConfPath = path.join(certsDir, 'ca-openssl.cnf');
+                const caConfig = [
+                    '[req]',
+                    'distinguished_name=dn',
+                    'x509_extensions=v3_ca',
+                    'prompt=no',
+                    '[dn]',
+                    'CN=EdgeShare Root CA',
+                    'O=EdgeShare',
+                    '[v3_ca]',
+                    'subjectKeyIdentifier=hash',
+                    'authorityKeyIdentifier=keyid:always,issuer',
+                    'basicConstraints=critical,CA:TRUE',
+                    'keyUsage=critical,digitalSignature,cRLSign,keyCertSign',
+                    ''
+                ].join('\n');
+                fs.writeFileSync(caConfPath, caConfig);
+                execSync(
+                    `openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 -keyout "${caKeyPath}" -out "${caCertPath}" -config "${caConfPath}"`,
+                    { stdio: 'ignore' }
+                );
+                console.log('[TLS] Generated persistent EdgeShare Root CA (ca.crt)');
             }
-            const sanConfig = `[req]\ndistinguished_name=dn\nx509_extensions=v3_req\nprompt=no\n[dn]\nCN=EdgeShare Local\n[v3_req]\nsubjectAltName=${sanList.join(',')}\n`;
-            const confPath = path.join(certsDir, 'openssl.cnf');
-            fs.writeFileSync(confPath, sanConfig);
-            execSync(
-                `openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 365 -keyout "${keyPath}" -out "${certPath}" -config "${confPath}"`,
-                { stdio: 'ignore' }
-            );
-            fs.writeFileSync(ipMarkerPath, localIp || '127.0.0.1');
-            console.log(`[TLS] Generated self-signed certificate for ${sanList.join(', ')}`);
+
+            // 2. Generate or re-sign leaf server certificate whenever LAN IP changes
+            const prevIp = fs.existsSync(ipMarkerPath) ? fs.readFileSync(ipMarkerPath, 'utf8').trim() : null;
+            const needLeaf = !fs.existsSync(keyPath) || !fs.existsSync(certPath) || (localIp && prevIp !== localIp);
+
+            if (needLeaf) {
+                const sanList = ['DNS:localhost', 'IP:127.0.0.1'];
+                if (localIp && localIp !== '127.0.0.1') {
+                    sanList.push(`IP:${localIp}`);
+                }
+                const leafConfPath = path.join(certsDir, 'leaf-openssl.cnf');
+                const csrPath = path.join(certsDir, 'server.csr');
+                const leafConfig = [
+                    '[req]',
+                    'distinguished_name=dn',
+                    'req_extensions=v3_req',
+                    'prompt=no',
+                    '[dn]',
+                    'CN=EdgeShare Local',
+                    '[v3_req]',
+                    'basicConstraints=CA:FALSE',
+                    'keyUsage=critical,digitalSignature,keyEncipherment',
+                    'extendedKeyUsage=serverAuth',
+                    `subjectAltName=${sanList.join(',')}`,
+                    ''
+                ].join('\n');
+                fs.writeFileSync(leafConfPath, leafConfig);
+                execSync(
+                    `openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "${keyPath}" -out "${csrPath}" -config "${leafConfPath}"`,
+                    { stdio: 'ignore' }
+                );
+                execSync(
+                    `openssl x509 -req -in "${csrPath}" -CA "${caCertPath}" -CAkey "${caKeyPath}" -CAcreateserial -out "${certPath}" -days 365 -sha256 -extensions v3_req -extfile "${leafConfPath}"`,
+                    { stdio: 'ignore' }
+                );
+                fs.writeFileSync(ipMarkerPath, localIp || '127.0.0.1');
+                console.log(`[TLS] Signed server certificate with EdgeShare Root CA for ${sanList.join(', ')}`);
+            }
         }
 
         if (fs.existsSync(keyPath) && fs.existsSync(certPath)) {
+            const leafCert = fs.readFileSync(certPath);
+            const caCert = fs.existsSync(caCertPath) ? fs.readFileSync(caCertPath) : null;
             return {
                 key: fs.readFileSync(keyPath),
-                cert: fs.readFileSync(certPath)
+                cert: caCert ? Buffer.concat([leafCert, Buffer.from('\n'), caCert]) : leafCert,
+                caCertPath: fs.existsSync(caCertPath) ? caCertPath : null
             };
         }
     } catch (err) {
@@ -99,7 +152,7 @@ function ensureTlsCredentials(localIp) {
 const initialLocalIp = getLocalIp();
 const tlsCredentials = ensureTlsCredentials(initialLocalIp);
 const isHttps = Boolean(tlsCredentials);
-const server = isHttps ? https.createServer(tlsCredentials, app) : http.createServer(app);
+const server = isHttps ? https.createServer({ key: tlsCredentials.key, cert: tlsCredentials.cert }, app) : http.createServer(app);
 server.setTimeout(0);
 server.keepAliveTimeout = 0;
 server.requestTimeout = 0;
@@ -256,6 +309,15 @@ function isLocalhost(ip) {
     }
     return false;
 }
+
+app.get('/ca.crt', (req, res) => {
+    if (!tlsCredentials || !tlsCredentials.caCertPath || !fs.existsSync(tlsCredentials.caCertPath)) {
+        return res.status(404).send('Root CA certificate not available.');
+    }
+    res.setHeader('Content-Type', 'application/x-x509-ca-cert');
+    res.setHeader('Content-Disposition', 'attachment; filename="edgeshare-ca.crt"');
+    res.sendFile(tlsCredentials.caCertPath);
+});
 
 app.get('/api/qr', async (req, res) => {
     if (!isLocalhost(req.ip)) {
