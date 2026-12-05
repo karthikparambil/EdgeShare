@@ -69,3 +69,4 @@ test_qr.*
 /uploads/*
 !/uploads/.gitignore
 !/uploads/.gitkeep
+/certs/

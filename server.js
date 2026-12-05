@@ -1,5 +1,7 @@
 const express = require('express');
 const http = require('http');
+const https = require('https');
+const { execSync } = require('child_process');
 const { Server } = require('socket.io');
 const path = require('path');
 const fs = require('fs');
@@ -50,7 +52,54 @@ const app = express();
 app.use(express.json({limit: '50gb'}));
 app.use(express.urlencoded({limit: '50gb', extended: true}));
 
-const server = http.createServer(app);
+function ensureTlsCredentials(localIp) {
+    if (process.env.DISABLE_HTTPS === 'true') {
+        return null;
+    }
+    const certsDir = path.join(__dirname, 'certs');
+    const keyPath = process.env.TLS_KEY_PATH || path.join(certsDir, 'key.pem');
+    const certPath = process.env.TLS_CERT_PATH || path.join(certsDir, 'cert.pem');
+    const ipMarkerPath = path.join(certsDir, '.san-ip');
+
+    try {
+        const prevIp = fs.existsSync(ipMarkerPath) ? fs.readFileSync(ipMarkerPath, 'utf8').trim() : null;
+        const needGenerate = !fs.existsSync(keyPath) || !fs.existsSync(certPath) || (localIp && prevIp !== localIp);
+
+        if (needGenerate && !process.env.TLS_KEY_PATH && !process.env.TLS_CERT_PATH) {
+            if (!fs.existsSync(certsDir)) {
+                fs.mkdirSync(certsDir, { recursive: true });
+            }
+            const sanList = ['DNS:localhost', 'IP:127.0.0.1'];
+            if (localIp && localIp !== '127.0.0.1') {
+                sanList.push(`IP:${localIp}`);
+            }
+            const sanConfig = `[req]\ndistinguished_name=dn\nx509_extensions=v3_req\nprompt=no\n[dn]\nCN=EdgeShare Local\n[v3_req]\nsubjectAltName=${sanList.join(',')}\n`;
+            const confPath = path.join(certsDir, 'openssl.cnf');
+            fs.writeFileSync(confPath, sanConfig);
+            execSync(
+                `openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 365 -keyout "${keyPath}" -out "${certPath}" -config "${confPath}"`,
+                { stdio: 'ignore' }
+            );
+            fs.writeFileSync(ipMarkerPath, localIp || '127.0.0.1');
+            console.log(`[TLS] Generated self-signed certificate for ${sanList.join(', ')}`);
+        }
+
+        if (fs.existsSync(keyPath) && fs.existsSync(certPath)) {
+            return {
+                key: fs.readFileSync(keyPath),
+                cert: fs.readFileSync(certPath)
+            };
+        }
+    } catch (err) {
+        console.warn('[TLS] Could not initialize HTTPS certificate, falling back to HTTP:', err.message);
+    }
+    return null;
+}
+
+const initialLocalIp = getLocalIp();
+const tlsCredentials = ensureTlsCredentials(initialLocalIp);
+const isHttps = Boolean(tlsCredentials);
+const server = isHttps ? https.createServer(tlsCredentials, app) : http.createServer(app);
 server.setTimeout(0);
 server.keepAliveTimeout = 0;
 server.requestTimeout = 0;
@@ -219,7 +268,8 @@ app.get('/api/qr', async (req, res) => {
     try {
         const ip = getLocalIp();
         const port = req.socket.localPort || PORT;
-        const url = `http://${ip}:${port}/connect/${sessionManager.getPairToken()}`;
+        const protocol = isHttps ? 'https' : 'http';
+        const url = `${protocol}://${ip}:${port}/connect/${sessionManager.getPairToken()}`;
         
         const svgString = await qrcode.toString(url, { type: 'svg' });
         const dynamicQrCode = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgString)}`;
@@ -380,51 +430,20 @@ io.on('connection', (socket) => {
     
     if (socket.role === 'desktop') {
         socket.emit('history', messageHistory);
-        // Send any already-connected approved phones' E2EE public keys so desktop can wrap the room key
-        for (const [id, s] of io.sockets.sockets) {
-            if (s.role === 'phone' && sessionManager.approvedPhones.has(id) && s.e2eePublicKey) {
-                socket.emit('e2ee_peer_key', { socketId: id, publicKey: s.e2eePublicKey });
-            }
-        }
     }
-
-    socket.on('e2ee_register_key', (data) => {
-        if (!data || typeof data.publicKey !== 'string') return;
-        if (socket.role === 'phone') {
-            socket.e2eePublicKey = data.publicKey;
-            if (sessionManager.approvedPhones.has(socket.id) && sessionManager.desktopSocketId) {
-                io.to(sessionManager.desktopSocketId).emit('e2ee_peer_key', {
-                    socketId: socket.id,
-                    publicKey: data.publicKey
-                });
-            }
-        }
-    });
-
-    socket.on('e2ee_key_exchange', (data) => {
-        if (socket.role !== 'desktop') return;
-        if (!data || !data.targetId || !data.senderPublicKey || !data.encryptedRoomKey) return;
-        if (!sessionManager.approvedPhones.has(data.targetId)) return;
-        io.to(data.targetId).emit('e2ee_key_exchange', {
-            senderPublicKey: data.senderPublicKey,
-            encryptedRoomKey: data.encryptedRoomKey
-        });
-    });
 
     socket.on('send_message', (data) => {
         if (socket.role === 'phone' && !sessionManager.approvedPhones.has(socket.id)) {
             return;
         }
         
-        const isE2EE = Boolean(data.e2ee);
         const messageObj = {
             id: Date.now().toString(),
             type: data.type || 'text',
-            text: isE2EE ? '' : data.text,
+            text: data.text,
             url: data.url,
-            name: isE2EE ? 'Encrypted File' : data.name,
-            mimeType: isE2EE ? 'application/octet-stream' : data.mimeType,
-            e2ee: data.e2ee || null,
+            name: data.name,
+            mimeType: data.mimeType,
             timestamp: new Date().toISOString()
         };
 
@@ -510,12 +529,6 @@ io.on('connection', (socket) => {
                 if (targetSocket) {
                     targetSocket.emit('device_paired', { token: sessionManager.getPairToken() });
                     targetSocket.emit('history', messageHistory);
-                    if (targetSocket.e2eePublicKey) {
-                        socket.emit('e2ee_peer_key', {
-                            socketId: targetSocket.id,
-                            publicKey: targetSocket.e2eePublicKey
-                        });
-                    }
                 }
             }
         } else if (data.action === 'deny_request' && data.targetId) {
@@ -576,13 +589,14 @@ io.on('connection', (socket) => {
 const PORT = process.env.PORT || 9999;
 server.listen(PORT, '0.0.0.0', async () => {
     const ip = getLocalIp();
-    console.log(`Server is running on port ${PORT}`);
-    console.log(`Access on desktop: http://localhost:${PORT}`);
+    const protocol = isHttps ? 'https' : 'http';
+    console.log(`Server is running on port ${PORT} (${protocol.toUpperCase()})`);
+    console.log(`Access on desktop: ${protocol}://localhost:${PORT}`);
     console.log(`[DEBUG] Detected network IP for phone: ${ip}`);
     
     try {
         const open = (await import('open')).default;
-        await open(`http://localhost:${PORT}`);
+        await open(`${protocol}://localhost:${PORT}`);
     } catch (err) {
         console.error('Failed to open browser automatically:', err);
     }

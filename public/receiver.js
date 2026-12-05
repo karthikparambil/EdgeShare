@@ -5,66 +5,12 @@ const loginError = document.getElementById('loginError');
 const urlParams = new URLSearchParams(window.location.search);
 let token = urlParams.get('token') || localStorage.getItem('edgeshare_passcode') || localStorage.getItem('textit_passcode');
 
-let e2eeKeyPair = null;
-let e2eeRoomKey = null;
-let pendingHistory = null;
-let pendingMessages = [];
-
-function initPhoneE2EE(activeToken) {
-    if (!activeToken || typeof EdgeShareE2EE === 'undefined') return;
-    const storageKey = `edgeshare_e2ee_phone_${activeToken}`;
-    try {
-        const saved = sessionStorage.getItem(storageKey);
-        if (saved) {
-            const parsed = JSON.parse(saved);
-            e2eeKeyPair = {
-                privateKey: EdgeShareE2EE.fromBase64(parsed.privateKey),
-                publicKey: EdgeShareE2EE.fromBase64(parsed.publicKey)
-            };
-            if (parsed.roomKey) {
-                e2eeRoomKey = EdgeShareE2EE.fromBase64(parsed.roomKey);
-            }
-            return;
-        }
-    } catch (e) {
-        console.warn('Could not restore phone E2EE state:', e);
-    }
-    e2eeKeyPair = EdgeShareE2EE.generateKeyPair();
-    try {
-        sessionStorage.setItem(storageKey, JSON.stringify({
-            privateKey: EdgeShareE2EE.toBase64(e2eeKeyPair.privateKey),
-            publicKey: EdgeShareE2EE.toBase64(e2eeKeyPair.publicKey)
-        }));
-    } catch (e) {
-        console.warn('Could not persist phone E2EE keypair:', e);
-    }
-}
-
-function clearPhoneE2EE(activeToken) {
-    e2eeKeyPair = null;
-    e2eeRoomKey = null;
-    pendingHistory = null;
-    pendingMessages = [];
-    if (activeToken) {
-        try { sessionStorage.removeItem(`edgeshare_e2ee_phone_${activeToken}`); } catch (e) {}
-    }
-}
-
-async function fetchAndDecryptFileUrl(url, mimeType) {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const encBuf = await res.arrayBuffer();
-    const decBytes = EdgeShareE2EE.decryptBytes(e2eeRoomKey, new Uint8Array(encBuf));
-    return URL.createObjectURL(new Blob([decBytes], { type: mimeType || 'application/octet-stream' }));
-}
-
 const socket = io({ 
     transports: ['websocket'],
     autoConnect: false
 });
 
 function attemptLogin(passcode) {
-    initPhoneE2EE(passcode);
     socket.auth = { token: passcode, role: 'phone' };
     socket.connect();
 }
@@ -75,12 +21,6 @@ socket.on('connect', () => {
     
     const waitingOverlay = document.getElementById('waitingOverlay');
     if (waitingOverlay) waitingOverlay.style.display = 'flex';
-
-    if (e2eeKeyPair && typeof EdgeShareE2EE !== 'undefined') {
-        socket.emit('e2ee_register_key', {
-            publicKey: EdgeShareE2EE.toBase64(e2eeKeyPair.publicKey)
-        });
-    }
 });
 
 socket.on('device_paired', (data) => {
@@ -88,47 +28,7 @@ socket.on('device_paired', (data) => {
     if (waitingOverlay) waitingOverlay.style.display = 'none';
     
     mainApp.style.display = 'flex';
-    const activeToken = data.token || socket.auth.token;
-    localStorage.setItem('edgeshare_passcode', activeToken);
-    if (!e2eeKeyPair) initPhoneE2EE(activeToken);
-    if (e2eeKeyPair && typeof EdgeShareE2EE !== 'undefined') {
-        socket.emit('e2ee_register_key', {
-            publicKey: EdgeShareE2EE.toBase64(e2eeKeyPair.publicKey)
-        });
-    }
-});
-
-socket.on('e2ee_key_exchange', (data) => {
-    if (!e2eeKeyPair || !data || !data.senderPublicKey || !data.encryptedRoomKey) return;
-    try {
-        const desktopPub = EdgeShareE2EE.fromBase64(data.senderPublicKey);
-        const sharedKey = EdgeShareE2EE.deriveSharedKey(e2eeKeyPair.privateKey, desktopPub);
-        e2eeRoomKey = EdgeShareE2EE.aeadDecrypt(sharedKey, EdgeShareE2EE.fromBase64(data.encryptedRoomKey));
-
-        const activeToken = token || socket.auth?.token;
-        if (activeToken) {
-            try {
-                sessionStorage.setItem(`edgeshare_e2ee_phone_${activeToken}`, JSON.stringify({
-                    privateKey: EdgeShareE2EE.toBase64(e2eeKeyPair.privateKey),
-                    publicKey: EdgeShareE2EE.toBase64(e2eeKeyPair.publicKey),
-                    roomKey: EdgeShareE2EE.toBase64(e2eeRoomKey)
-                }));
-            } catch (e) {}
-        }
-
-        if (pendingHistory !== null) {
-            const hist = pendingHistory;
-            pendingHistory = null;
-            messageList.innerHTML = '';
-            hist.forEach(msg => messageList.appendChild(createMessageElement(msg)));
-        }
-        if (pendingMessages.length > 0) {
-            const queued = pendingMessages.splice(0, pendingMessages.length);
-            queued.forEach(msg => messageList.appendChild(createMessageElement(msg)));
-        }
-    } catch (err) {
-        console.error('Failed to unwrap E2EE room key:', err);
-    }
+    localStorage.setItem('edgeshare_passcode', data.token || socket.auth.token);
 });
 
 socket.on('request_denied', () => {
@@ -138,7 +38,6 @@ socket.on('request_denied', () => {
     loginOverlay.style.display = 'flex';
     loginError.style.display = 'block';
     loginError.textContent = 'Access request denied by server.';
-    clearPhoneE2EE(token || socket.auth?.token);
     localStorage.removeItem('edgeshare_passcode');
     localStorage.removeItem('textit_passcode');
 });
@@ -152,7 +51,6 @@ function revokeClientAccess(messageText) {
     const msgList = document.getElementById('messageList');
     if (msgList) msgList.innerHTML = '';
     
-    clearPhoneE2EE(token || socket.auth?.token);
     localStorage.removeItem('edgeshare_passcode');
     localStorage.removeItem('textit_passcode');
     
@@ -207,39 +105,12 @@ function createMessageElement(message) {
     const div = document.createElement('div');
     div.className = 'message-item phone-message-item';
     div.setAttribute('data-id', message.id);
-
-    let resolvedText = message.text;
-    let resolvedName = message.name;
-    let resolvedMimeType = message.mimeType;
-    let isEncrypted = false;
-    let decryptError = false;
-
-    if (message.e2ee) {
-        isEncrypted = true;
-        if (e2eeRoomKey && typeof EdgeShareE2EE !== 'undefined') {
-            try {
-                const dec = EdgeShareE2EE.decryptJSON(e2eeRoomKey, message.e2ee);
-                resolvedText = dec.text || '';
-                resolvedName = dec.name || 'file';
-                resolvedMimeType = dec.mimeType || 'application/octet-stream';
-            } catch (err) {
-                console.error('Failed to decrypt message:', err);
-                decryptError = true;
-                resolvedText = '🔒 Unable to decrypt message (key mismatch)';
-                resolvedName = 'Encrypted File (locked)';
-            }
-        } else {
-            decryptError = true;
-            resolvedText = '🔒 Waiting for E2EE key...';
-            resolvedName = 'Encrypted File (locked)';
-        }
-    }
     
     const contentDiv = document.createElement('div');
     contentDiv.className = 'message-content';
     
-    if (message.type === 'file' && !decryptError) {
-        if (resolvedMimeType && resolvedMimeType.startsWith('image/')) {
+    if (message.type === 'file') {
+        if (message.mimeType && message.mimeType.startsWith('image/')) {
             const wrapper = document.createElement('div');
             wrapper.className = 'privacy-wrapper';
             wrapper.addEventListener('click', (e) => {
@@ -255,95 +126,51 @@ function createMessageElement(message) {
             wrapper.appendChild(placeholder);
 
             const img = document.createElement('img');
+            img.src = message.url;
             img.className = 'message-image';
-            img.alt = resolvedName;
-            if (isEncrypted) {
-                fetchAndDecryptFileUrl(message.url, resolvedMimeType)
-                    .then(blobUrl => { img.src = blobUrl; })
-                    .catch(err => {
-                        console.error('Failed to decrypt image:', err);
-                        img.alt = 'Failed to decrypt image';
-                    });
-            } else {
-                img.src = message.url;
-            }
+            img.alt = message.name;
             wrapper.appendChild(img);
             contentDiv.appendChild(wrapper);
         } else {
             const fileLink = document.createElement('a');
-            fileLink.href = isEncrypted ? '#' : message.url;
-            if (!isEncrypted) {
-                fileLink.target = '_blank';
-                fileLink.download = resolvedName;
-            }
+            fileLink.href = message.url;
+            fileLink.target = '_blank';
+            fileLink.download = message.name;
             fileLink.className = 'message-file';
-            const iconSvg = `<svg class="message-file-icon" viewBox="0 0 24 24"><path d="M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg>`;
-            const nameSpan = document.createElement('span');
-            nameSpan.textContent = (isEncrypted ? '🔒 ' : '') + resolvedName;
-            fileLink.innerHTML = iconSvg;
-            fileLink.appendChild(nameSpan);
-            if (isEncrypted) {
-                fileLink.addEventListener('click', async (e) => {
-                    e.preventDefault();
-                    try {
-                        const blobUrl = await fetchAndDecryptFileUrl(message.url, resolvedMimeType);
-                        const a = document.createElement('a');
-                        a.href = blobUrl;
-                        a.download = resolvedName;
-                        document.body.appendChild(a);
-                        a.click();
-                        document.body.removeChild(a);
-                        setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
-                    } catch (err) {
-                        alert('Failed to decrypt file: ' + err.message);
-                    }
-                });
-            }
+            fileLink.innerHTML = `
+                <svg class="message-file-icon" viewBox="0 0 24 24"><path d="M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg>
+                <span>${message.name}</span>
+            `;
             contentDiv.appendChild(fileLink);
         }
     } else {
-        contentDiv.textContent = resolvedText;
+        contentDiv.textContent = message.text;
     }
     
     const actionsDiv = document.createElement('div');
     actionsDiv.className = 'message-actions';
     
-    if (message.type === 'file' && !decryptError) {
+    if (message.type === 'file') {
         const downloadBtn = document.createElement('button');
         downloadBtn.className = 'primary';
         downloadBtn.innerHTML = '<svg class="icon" viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg> Download File';
-        downloadBtn.addEventListener('click', async () => {
-            if (isEncrypted) {
-                try {
-                    const blobUrl = await fetchAndDecryptFileUrl(message.url, resolvedMimeType);
-                    const a = document.createElement('a');
-                    a.href = blobUrl;
-                    a.download = resolvedName;
-                    document.body.appendChild(a);
-                    a.click();
-                    document.body.removeChild(a);
-                    setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
-                } catch (err) {
-                    alert('Failed to decrypt file: ' + err.message);
-                }
-            } else {
-                const a = document.createElement('a');
-                a.href = message.url;
-                a.download = resolvedName;
-                document.body.appendChild(a);
-                a.click();
-                document.body.removeChild(a);
-            }
+        downloadBtn.addEventListener('click', () => {
+            const a = document.createElement('a');
+            a.href = message.url;
+            a.download = message.name;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
         });
         actionsDiv.appendChild(downloadBtn);
-    } else if (!decryptError) {
+    } else {
         const copyBtn = document.createElement('button');
         copyBtn.className = 'primary';
         copyBtn.innerHTML = '<svg class="icon" viewBox="0 0 24 24"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg> Copy to Clipboard';
         
         copyBtn.addEventListener('click', async () => {
             try {
-                await navigator.clipboard.writeText(resolvedText);
+                await navigator.clipboard.writeText(message.text);
                 const originalText = copyBtn.innerHTML;
                 copyBtn.innerHTML = '<svg class="icon" viewBox="0 0 24 24"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg> Copied!';
                 copyBtn.style.backgroundColor = 'var(--success-color)';
@@ -356,7 +183,7 @@ function createMessageElement(message) {
             } catch (err) {
                 console.error('Failed to copy text: ', err);
                 const textArea = document.createElement("textarea");
-                textArea.value = resolvedText;
+                textArea.value = message.text;
                 document.body.appendChild(textArea);
                 textArea.focus();
                 textArea.select();
@@ -388,10 +215,6 @@ function createMessageElement(message) {
 }
 
 socket.on('history', (messages) => {
-    if (!e2eeRoomKey && messages.some(m => m.e2ee)) {
-        pendingHistory = messages;
-        return;
-    }
     messageList.innerHTML = '';
     messages.forEach(msg => {
         messageList.appendChild(createMessageElement(msg));
@@ -402,10 +225,6 @@ socket.on('history', (messages) => {
 });
 
 socket.on('receive_message', (message) => {
-    if (message.e2ee && !e2eeRoomKey) {
-        pendingMessages.push(message);
-        return;
-    }
     messageList.appendChild(createMessageElement(message));
     const historySection = document.querySelector('.history-section');
     if (historySection) historySection.scrollTop = historySection.scrollHeight;
@@ -574,25 +393,6 @@ async function processQueue() {
         currentUploadIndex++;
         renderQueueList();
         
-        let fileToUpload = file;
-        let encryptedMeta = null;
-        if (e2eeRoomKey && typeof EdgeShareE2EE !== 'undefined') {
-            try {
-                uploadFileName.textContent = `Encrypting: ${file.name}`;
-                const plainBuf = await file.arrayBuffer();
-                const encBytes = EdgeShareE2EE.encryptBytes(e2eeRoomKey, new Uint8Array(plainBuf));
-                fileToUpload = new File([encBytes], 'encrypted.bin', { type: 'application/octet-stream' });
-                encryptedMeta = EdgeShareE2EE.encryptJSON(e2eeRoomKey, {
-                    name: file.name,
-                    mimeType: file.type || 'application/octet-stream'
-                });
-            } catch (encErr) {
-                console.error('File encryption failed:', encErr);
-                alert('Failed to encrypt file: ' + encErr.message);
-                continue;
-            }
-        }
-
         if (totalUploadCount > 1) {
             uploadFileName.textContent = `Uploading (${currentUploadIndex}/${totalUploadCount}): ${file.name}`;
         } else {
@@ -601,7 +401,7 @@ async function processQueue() {
         
         await new Promise((resolve, reject) => {
             const formData = new FormData();
-            formData.append('file', fileToUpload);
+            formData.append('file', file);
             
             const xhr = new XMLHttpRequest();
             currentUploadXhr = xhr;
@@ -652,21 +452,13 @@ async function processQueue() {
                 if (xhr.status >= 200 && xhr.status < 300) {
                     try {
                         const data = JSON.parse(xhr.responseText);
-                        if (encryptedMeta) {
-                            socket.emit('send_message', { 
-                                type: 'file',
-                                url: data.url + '?token=' + encodeURIComponent(currentToken),
-                                e2ee: encryptedMeta
-                            });
-                        } else {
-                            socket.emit('send_message', { 
-                                type: 'file',
-                                text: '', 
-                                url: data.url + '?token=' + encodeURIComponent(currentToken),
-                                name: data.name,
-                                mimeType: data.mimeType 
-                            });
-                        }
+                        socket.emit('send_message', { 
+                            type: 'file',
+                            text: '', 
+                            url: data.url + '?token=' + encodeURIComponent(currentToken),
+                            name: data.name,
+                            mimeType: data.mimeType 
+                        });
                         resolve();
                     } catch (err) {
                         console.error('Invalid JSON response:', err);
@@ -744,12 +536,7 @@ function sendMessage() {
     if (!messageInput) return;
     const text = messageInput.value.trim();
     if (text) {
-        if (e2eeRoomKey && typeof EdgeShareE2EE !== 'undefined') {
-            const encryptedPayload = EdgeShareE2EE.encryptJSON(e2eeRoomKey, { text });
-            socket.emit('send_message', { type: 'text', e2ee: encryptedPayload });
-        } else {
-            socket.emit('send_message', { type: 'text', text });
-        }
+        socket.emit('send_message', { type: 'text', text });
         socket.emit('stop_typing');
         messageInput.value = '';
         messageInput.focus();

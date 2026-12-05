@@ -1,5 +1,7 @@
 FROM public.ecr.aws/docker/library/node:20-alpine
 
+RUN apk add --no-cache openssl
+
 WORKDIR /usr/src/app
 
 ENV NODE_ENV=production
