@@ -858,6 +858,19 @@ socket.on('users_update', (data) => {
     deviceInfoList.innerHTML = '';
 
     const users = data.active || [];
+    const connectedPhone = users.find(u => u.role === 'phone');
+    if (phoneStatusIndicator) {
+        if (connectedPhone) {
+            const pBrand = connectedPhone.brand || connectedPhone.vendor;
+            const pDetails = [pBrand, connectedPhone.model, connectedPhone.hostname].filter(Boolean).join(' · ');
+            phoneStatusIndicator.textContent = pDetails ? `Connected ✅ (${pDetails})` : 'Connected ✅';
+            phoneStatusIndicator.style.color = 'var(--success-color)';
+        } else {
+            phoneStatusIndicator.textContent = 'Waiting...';
+            phoneStatusIndicator.style.color = 'var(--text-primary)';
+        }
+    }
+
     if (users.length === 0) {
         usersList.innerHTML = '<li style="color: var(--text-secondary); font-size: 0.9rem;">No connected devices</li>';
     } else {
@@ -886,14 +899,19 @@ socket.on('users_update', (data) => {
                 actionsHtml = `<span style="font-size: 0.85rem; color: var(--success-color);">(Active)</span>`;
             }
 
-            const userVendorBadge = user.vendor ? ` <span style="font-size:0.75rem; padding:1px 6px; background:rgba(99,102,241,0.15); color:#818cf8; border-radius:6px;">${user.vendor}</span>` : '';
+            const brandLabel = user.brand || user.vendor || null;
+            const brandWithModel = brandLabel ? (user.model ? `${brandLabel} (${user.model})` : brandLabel) : (user.model || null);
+            const userVendorBadge = brandWithModel ? ` <span style="font-size:0.75rem; padding:1px 6px; background:rgba(99,102,241,0.15); color:#818cf8; border-radius:6px;">${brandWithModel}</span>` : '';
+            const macNote = user.isRandomizedMac ? ' (Private MAC)' : '';
             li.innerHTML = `
                 <div>
                     <strong>${roleIcon} ${roleLabel}</strong>${userVendorBadge}
-                    <div style="font-size: 0.85rem; color: var(--text-secondary); margin-top: 4px;">IP: ${user.ip}</div>
+                    <div style="font-size: 0.85rem; color: var(--text-secondary); margin-top: 4px;">
+                        Host: <strong style="color: var(--text-primary);">${user.hostname || 'Unknown'}</strong>
+                        &nbsp;·&nbsp; IP: ${user.ip}
+                    </div>
                     <div style="font-size: 0.82rem; color: var(--text-secondary); margin-top: 2px;">
-                        MAC: <code style="font-size:0.8rem;">${user.mac || '—'}</code>
-                        &nbsp;·&nbsp; Host: ${user.hostname || '—'}
+                        MAC: <code style="font-size:0.8rem;">${user.mac || '—'}</code>${macNote}
                         &nbsp;·&nbsp; OS: ${user.osGuess || (user.userAgent || '').split('|')[2] || '—'}
                     </div>
                 </div>
@@ -917,16 +935,18 @@ socket.on('users_update', (data) => {
 
             const displayOs = user.osGuess || uaOs || 'Unknown OS';
             const displayType = user.deviceCategory || devType || 'Unknown';
-            const displayMac = user.mac || '—';
-            const displayHost = user.hostname || '—';
-            const displayVendor = user.vendor ? ` <span style="font-size:0.75rem; padding:2px 6px; background:rgba(99,102,241,0.15); color:#818cf8; border-radius:8px;">${user.vendor}</span>` : '';
+            const displayMac = (user.mac || '—') + (user.isRandomizedMac ? ' (Private MAC)' : '');
+            const displayHost = user.hostname || 'Unknown';
+            const displayBrand = brandWithModel || 'Unknown';
+            const displayVendor = brandWithModel ? ` <span style="font-size:0.75rem; padding:2px 6px; background:rgba(99,102,241,0.15); color:#818cf8; border-radius:8px;">${brandWithModel}</span>` : '';
 
             devLi.innerHTML = `
                 <div style="flex: 1;">
-                    <strong>${roleIcon} ${roleLabel}</strong>
+                    <strong>${roleIcon} ${roleLabel}</strong>${displayVendor}
                     <div style="display: grid; grid-template-columns: auto auto; gap: 4px 16px; font-size: 0.85rem; color: var(--text-secondary); margin-top: 8px;">
-                        <span><strong style="color: var(--text-primary);">MAC:</strong> <code style="font-size:0.82rem;">${displayMac}</code>${displayVendor}</span>
+                        <span><strong style="color: var(--text-primary);">Brand:</strong> ${displayBrand}</span>
                         <span><strong style="color: var(--text-primary);">Hostname:</strong> ${displayHost}</span>
+                        <span><strong style="color: var(--text-primary);">MAC:</strong> <code style="font-size:0.82rem;">${displayMac}</code></span>
                         <span><strong style="color: var(--text-primary);">OS:</strong> ${displayOs}</span>
                         <span><strong style="color: var(--text-primary);">Type:</strong> ${displayType}</span>
                         <span><strong style="color: var(--text-primary);">Browser:</strong> ${browser}</span>
@@ -980,14 +1000,18 @@ socket.on('users_update', (data) => {
             li.style.justifyContent = 'space-between';
             li.style.alignItems = 'center';
 
-            const reqVendorBadge = req.vendor ? ` <span style="font-size:0.75rem; padding:1px 6px; background:rgba(99,102,241,0.15); color:#818cf8; border-radius:6px;">${req.vendor}</span>` : '';
+            const reqBrand = req.brand || req.vendor || null;
+            const reqBrandWithModel = reqBrand ? (req.model ? `${reqBrand} (${req.model})` : reqBrand) : (req.model || null);
+            const reqVendorBadge = reqBrandWithModel ? ` <span style="font-size:0.75rem; padding:1px 6px; background:rgba(99,102,241,0.15); color:#818cf8; border-radius:6px;">${reqBrandWithModel}</span>` : '';
             li.innerHTML = `
                 <div>
                     <strong>📱 Phone Requesting Access</strong>${reqVendorBadge}
-                    <div style="font-size: 0.85rem; color: var(--text-secondary); margin-top: 4px;">IP: ${req.ip}</div>
+                    <div style="font-size: 0.85rem; color: var(--text-secondary); margin-top: 4px;">
+                        Host: <strong style="color: var(--text-primary);">${req.hostname || 'Unknown'}</strong>
+                        &nbsp;·&nbsp; IP: ${req.ip}
+                    </div>
                     <div style="font-size: 0.82rem; color: var(--text-secondary); margin-top: 2px; display: flex; flex-wrap: wrap; gap: 4px 12px;">
                         <span>MAC: <code style="font-size:0.8rem;">${req.mac || '—'}</code></span>
-                        <span>Host: ${req.hostname || '—'}</span>
                         <span>OS: ${req.osGuess || (req.userAgent || '').split('|')[2] || '—'}</span>
                         <span>Type: ${req.deviceCategory || (req.userAgent || '').split('|')[0] || '—'}</span>
                     </div>

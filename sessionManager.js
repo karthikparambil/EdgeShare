@@ -77,6 +77,9 @@ class SessionManager {
                 hostname: networkInfo.hostname || null,
                 osGuess: networkInfo.osGuess || null,
                 vendor: networkInfo.vendor || null,
+                brand: networkInfo.brand || networkInfo.vendor || null,
+                model: networkInfo.model || null,
+                isRandomizedMac: Boolean(networkInfo.isRandomizedMac),
                 deviceCategory: networkInfo.deviceCategory || null,
                 connectedAt: Date.now()
             };
@@ -90,6 +93,11 @@ class SessionManager {
             user.hostname = networkInfo.hostname || user.hostname;
             user.osGuess = networkInfo.osGuess || user.osGuess;
             user.vendor = networkInfo.vendor || user.vendor;
+            user.brand = networkInfo.brand || user.brand || user.vendor;
+            user.model = networkInfo.model || user.model;
+            if (typeof networkInfo.isRandomizedMac === 'boolean') {
+                user.isRandomizedMac = networkInfo.isRandomizedMac;
+            }
             user.deviceCategory = networkInfo.deviceCategory || user.deviceCategory;
         }
         const pending = this.pendingRequests.get(socketId);
@@ -98,6 +106,11 @@ class SessionManager {
             pending.hostname = networkInfo.hostname || pending.hostname;
             pending.osGuess = networkInfo.osGuess || pending.osGuess;
             pending.vendor = networkInfo.vendor || pending.vendor;
+            pending.brand = networkInfo.brand || pending.brand || pending.vendor;
+            pending.model = networkInfo.model || pending.model;
+            if (typeof networkInfo.isRandomizedMac === 'boolean') {
+                pending.isRandomizedMac = networkInfo.isRandomizedMac;
+            }
             pending.deviceCategory = networkInfo.deviceCategory || pending.deviceCategory;
         }
     }
@@ -111,6 +124,9 @@ class SessionManager {
             hostname: networkInfo.hostname || null,
             osGuess: networkInfo.osGuess || null,
             vendor: networkInfo.vendor || null,
+            brand: networkInfo.brand || networkInfo.vendor || null,
+            model: networkInfo.model || null,
+            isRandomizedMac: Boolean(networkInfo.isRandomizedMac),
             deviceCategory: networkInfo.deviceCategory || null,
             timestamp: Date.now()
         });
@@ -132,6 +148,9 @@ class SessionManager {
                 hostname: req.hostname || null,
                 osGuess: req.osGuess || null,
                 vendor: req.vendor || null,
+                brand: req.brand || req.vendor || null,
+                model: req.model || null,
+                isRandomizedMac: Boolean(req.isRandomizedMac),
                 deviceCategory: req.deviceCategory || null,
                 connectedAt: Date.now()
             };

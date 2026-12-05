@@ -9,7 +9,7 @@ const crypto = require('crypto');
 const qrcode = require('qrcode');
 const UAParser = require('ua-parser-js');
 const sessionManager = require('./sessionManager');
-const { scanDevice, invalidateCache } = require('./deviceScanner');
+const { scanDevice, invalidateCache, inferBrandFromHints } = require('./deviceScanner');
 
 const uploadsDir = path.join(__dirname, 'uploads');
 if (fs.existsSync(uploadsDir)) {
@@ -312,8 +312,16 @@ io.on('connection', (socket) => {
     const os = parsedUa.os.name ? `${parsedUa.os.name}${parsedUa.os.version ? ' ' + parsedUa.os.version : ''}` : 'Unknown OS';
     const deviceInfoStr = `${deviceType}|${browser}|${os}`;
 
+    const secChModelRaw = socket.handshake.headers['sec-ch-ua-model'] || '';
+    const secChModel = secChModelRaw.replace(/^"|"$/g, '').trim() || null;
+    const deviceModel = parsedUa.device.model || secChModel || null;
+    const uaVendor = parsedUa.device.vendor || null;
+    const initialBrand = inferBrandFromHints({ vendor: uaVendor, model: deviceModel, userAgent });
+
     const initialNetworkInfo = {
-        vendor: parsedUa.device.vendor || null,
+        vendor: initialBrand || uaVendor || null,
+        brand: initialBrand || null,
+        model: deviceModel,
         deviceCategory: deviceType,
         osGuess: os
     };
@@ -351,8 +359,20 @@ io.on('connection', (socket) => {
     }
 
     scanDevice(ip).then(networkInfo => {
-        sessionManager.updateNetworkInfo(socket.id, networkInfo);
-        console.log(`[SCAN] ${ip} → MAC: ${networkInfo.mac || 'N/A'}, Host: ${networkInfo.hostname || 'N/A'}, OS: ${networkInfo.osGuess || 'N/A'}`);
+        const resolvedBrand = inferBrandFromHints({
+            vendor: networkInfo.brand || networkInfo.vendor || uaVendor,
+            model: deviceModel,
+            hostname: networkInfo.hostname,
+            userAgent
+        });
+        const mergedInfo = {
+            ...networkInfo,
+            brand: resolvedBrand || networkInfo.brand || initialNetworkInfo.brand,
+            vendor: resolvedBrand || networkInfo.vendor || initialNetworkInfo.vendor,
+            model: deviceModel
+        };
+        sessionManager.updateNetworkInfo(socket.id, mergedInfo);
+        console.log(`[SCAN] ${ip} → Brand: ${mergedInfo.brand || 'N/A'}, Model: ${mergedInfo.model || 'N/A'}, Host: ${mergedInfo.hostname || 'N/A'}, MAC: ${mergedInfo.mac || 'N/A'}, OS: ${mergedInfo.osGuess || 'N/A'}`);
         broadcastUsersUpdate();
     }).catch(err => {
         console.warn(`[SCAN] Failed for ${ip}:`, err.message);
