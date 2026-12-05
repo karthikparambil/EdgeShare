@@ -360,20 +360,51 @@ io.on('connection', (socket) => {
     
     if (socket.role === 'desktop') {
         socket.emit('history', messageHistory);
+        // Send any already-connected approved phones' E2EE public keys so desktop can wrap the room key
+        for (const [id, s] of io.sockets.sockets) {
+            if (s.role === 'phone' && sessionManager.approvedPhones.has(id) && s.e2eePublicKey) {
+                socket.emit('e2ee_peer_key', { socketId: id, publicKey: s.e2eePublicKey });
+            }
+        }
     }
+
+    socket.on('e2ee_register_key', (data) => {
+        if (!data || typeof data.publicKey !== 'string') return;
+        if (socket.role === 'phone') {
+            socket.e2eePublicKey = data.publicKey;
+            if (sessionManager.approvedPhones.has(socket.id) && sessionManager.desktopSocketId) {
+                io.to(sessionManager.desktopSocketId).emit('e2ee_peer_key', {
+                    socketId: socket.id,
+                    publicKey: data.publicKey
+                });
+            }
+        }
+    });
+
+    socket.on('e2ee_key_exchange', (data) => {
+        if (socket.role !== 'desktop') return;
+        if (!data || !data.targetId || !data.senderPublicKey || !data.encryptedRoomKey) return;
+        if (!sessionManager.approvedPhones.has(data.targetId)) return;
+        io.to(data.targetId).emit('e2ee_key_exchange', {
+            senderPublicKey: data.senderPublicKey,
+            encryptedRoomKey: data.encryptedRoomKey
+        });
+    });
 
     socket.on('send_message', (data) => {
         if (socket.role === 'phone' && !sessionManager.approvedPhones.has(socket.id)) {
             return;
         }
         
+        const isE2EE = Boolean(data.e2ee);
         const messageObj = {
             id: Date.now().toString(),
             type: data.type || 'text',
-            text: data.text,
+            text: isE2EE ? '' : data.text,
             url: data.url,
-            name: data.name,
-            mimeType: data.mimeType,
+            name: isE2EE ? 'Encrypted File' : data.name,
+            mimeType: isE2EE ? 'application/octet-stream' : data.mimeType,
+            e2ee: data.e2ee || null,
             timestamp: new Date().toISOString()
         };
 
@@ -459,6 +490,12 @@ io.on('connection', (socket) => {
                 if (targetSocket) {
                     targetSocket.emit('device_paired', { token: sessionManager.getPairToken() });
                     targetSocket.emit('history', messageHistory);
+                    if (targetSocket.e2eePublicKey) {
+                        socket.emit('e2ee_peer_key', {
+                            socketId: targetSocket.id,
+                            publicKey: targetSocket.e2eePublicKey
+                        });
+                    }
                 }
             }
         } else if (data.action === 'deny_request' && data.targetId) {

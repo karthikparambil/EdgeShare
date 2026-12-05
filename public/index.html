@@ -83,7 +83,13 @@
                     style="display: flex; max-width: 100%; width: 100%; padding: 2rem 5vw; height: 100%;">
                     <section class="history-section">
                         <header>
-                            <h1>Edgeshare Sender</h1>
+                            <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap;">
+                                <h1>Edgeshare Sender</h1>
+                                <span id="e2eeBadge" title="End-to-End Encrypted with X25519 + ChaCha20-Poly1305"
+                                    style="display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.75rem; padding: 0.25rem 0.6rem; border-radius: 999px; background: rgba(16, 185, 129, 0.12); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.3); font-weight: 500;">
+                                    🔒 E2EE Initializing...
+                                </span>
+                            </div>
                             <p class="subtitle">Quickly beam text to your phone</p>
                         </header>
                         <div
@@ -245,7 +251,8 @@
     </div>
 
     <script src="/socket.io/socket.io.js"></script>
-    <script src="sender.js?v=10"></script>
+    <script src="e2ee.js?v=1"></script>
+    <script src="sender.js?v=11"></script>
 </body>
 
 </html>
