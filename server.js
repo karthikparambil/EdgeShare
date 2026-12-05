@@ -309,7 +309,7 @@ io.on('connection', (socket) => {
     
     const deviceType = parsedUa.device.type || (parsedUa.os.name === 'iOS' || parsedUa.os.name === 'Android' ? 'mobile' : 'desktop');
     const browser = parsedUa.browser.name || 'Unknown Browser';
-    const os = parsedUa.os.name ? `${parsedUa.os.name}${parsedUa.os.version ? ' ' + parsedUa.os.version : ''}` : 'Unknown OS';
+    const os = parsedUa.os.name || 'Unknown OS';
     const deviceInfoStr = `${deviceType}|${browser}|${os}`;
 
     const secChModelRaw = socket.handshake.headers['sec-ch-ua-model'] || '';

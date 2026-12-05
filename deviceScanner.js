@@ -240,13 +240,26 @@ function vendorFromMac(mac) {
     return ouiDatabase.get(cleanPrefix) || null;
 }
 
+function simplifyOsName(rawOs) {
+    if (!rawOs) return null;
+    const lower = rawOs.toLowerCase();
+    if (lower.includes('android')) return 'Android';
+    if (lower.includes('ios') || lower.includes('iphone') || lower.includes('ipad')) return 'iOS';
+    if (lower.includes('mac os') || lower.includes('macos') || lower.includes('darwin')) return 'macOS';
+    if (lower.includes('windows')) return 'Windows';
+    if (lower.includes('linux')) return 'Linux';
+    if (lower.includes('chrome os') || lower.includes('cros')) return 'ChromeOS';
+    if (lower.includes('bsd')) return 'BSD';
+    return rawOs.split(/\s+/)[0];
+}
+
 async function scanDevice(ip) {
     if (!ip) return emptyResult();
 
     const cleanIp = ip.replace(/^::ffff:/, '');
 
     if (cleanIp === '127.0.0.1' || cleanIp === '::1' || cleanIp.startsWith('127.')) {
-        return { mac: 'localhost', hostname: os.hostname(), osGuess: `${os.type()} ${os.release()}`, vendor: null, brand: null, isRandomizedMac: false, deviceCategory: 'desktop' };
+        return { mac: 'localhost', hostname: os.hostname(), osGuess: simplifyOsName(os.type()), vendor: null, brand: null, isRandomizedMac: false, deviceCategory: 'desktop' };
     }
 
     const cached = scanCache.get(cleanIp);
@@ -263,7 +276,7 @@ async function scanDevice(ip) {
 
     const mac = arpResult.mac || nmapResult.mac || null;
     const hostname = arpResult.hostname || nmapResult.hostname || getentHost || rdns || null;
-    const osGuess = nmapResult.osGuess || null;
+    const osGuess = simplifyOsName(nmapResult.osGuess);
     const rawVendor = vendorFromMac(mac) || nmapResult.nmapVendor || null;
     const randomizedMac = isRandomizedMac(mac);
     const brand = inferBrandFromHints({ vendor: rawVendor, hostname });
